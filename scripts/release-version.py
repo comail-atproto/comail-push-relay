@@ -40,7 +40,7 @@ def main():
         raise SystemExit('No vX.Y.Z release tag found')
     _, latest_tag = max(versions)
     log = subprocess.check_output(
-        ['git', 'log', '--format=%s%n%b%x00', f'{latest_tag}..HEAD'], text=True
+        ['git', 'log', '-z', '--format=%s%n%b', f'{latest_tag}..HEAD'], text=True
     )
     version = next_version(latest_tag, [message for message in log.split('\0') if message.strip()])
     if version:
