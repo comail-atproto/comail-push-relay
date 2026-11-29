@@ -36,12 +36,8 @@ const HOST = process.env.HOST ?? '0.0.0.0';
 const MAX_BODY_BYTES = 64 * 1024;
 const REPO_URL = 'https://github.com/bulwarkmail/relay';
 
-// How long after registration we still report a subscription as "active" even
-// though it has never forwarded a push. A freshly-created subscription hasn't
-// received a StateChange yet (the account may simply have no new mail during
-// setup), so without this grace a client racing setup on another device could
-// see the in-progress one as dead and reap it. 10 minutes comfortably covers
-// the JMAP verify window plus slack.
+// Give a new subscription time to verify and receive a push. During
+// that window, another device can recognize setup in progress and keep it.
 const ACTIVE_GRACE_MS = 10 * 60 * 1000;
 
 const LANDING_HTML = `<!doctype html>
@@ -96,10 +92,8 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
-// The relay is meant to be reachable from any Bulwark deployment's browser
-// frontend, so we serve permissive CORS. There are no cookies or credentials
-// in any request, so `*` here is safe - opaque subscription ids and FCM
-// tokens are the only secrets and clients post them as request bodies.
+// Browser requests can come from any Bulwark origin. These CORS headers
+// allow cross-origin requests without cookies or other browser credentials.
 const CORS_HEADERS: Record<string, string> = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
@@ -147,12 +141,8 @@ async function handleRegister(
   const record: FcmSubscriptionRecord = {
     kind: 'fcm',
     fcmToken,
-    // Always start fresh: a stale verificationCode left over from a previous
-    // (now-expired) JMAP subscription would be returned by /verify polling
-    // before Stalwart's new PushVerification arrives, and the client would
-    // verify with the wrong code. Stalwart re-sends PushVerification on
-    // every fresh subscription, so dropping the old code is safe - the warm
-    // path (existing JMAP sub still alive) skips polling entirely.
+    // Clear the old code so /verify returns null until Stalwart sends a new
+    // one. A client reusing a live JMAP subscription skips polling.
     verificationCode: null,
     createdAt: existing?.createdAt ?? Date.now(),
     lastPushAt: existing?.lastPushAt ?? null,
@@ -169,8 +159,8 @@ async function handleRegisterWeb(
   req: http.IncomingMessage,
   res: http.ServerResponse,
 ): Promise<void> {
-  // Refuse the registration up front if the operator hasn't configured VAPID
-  // keys - we'd accept the record but every push would fail.
+  // Require VAPID before storing a Web Push subscription. Without it,
+  // the relay cannot send browser notifications.
   if (!getVapidPublicKey()) {
     return sendJson(res, 503, { error: 'Web Push not configured' });
   }
@@ -197,7 +187,7 @@ async function handleRegisterWeb(
   const record: WebSubscriptionRecord = {
     kind: 'web',
     webPush: subscription,
-    // See handleRegister for why we always reset this.
+    // Discard the old verification code, as in FCM registration.
     verificationCode: null,
     createdAt: existing?.createdAt ?? Date.now(),
     lastPushAt: existing?.lastPushAt ?? null,
@@ -243,15 +233,11 @@ async function handleVerifyPoll(
   return sendJson(res, 200, { verificationCode: record.verificationCode ?? null });
 }
 
-// Liveness probe used by clients during setup to decide whether a leftover JMAP
-// PushSubscription on the account belongs to a still-active device (keep it) or
-// is dead debris starving the new one's verification (safe to reap). Stalwart
-// hides a subscription's verified state and URL from clients, so the relay -
-// which sees the actual push traffic - is the only place that can tell them
-// apart. A verified, working subscription receives StateChange pushes and so
-// has a non-null lastPushAt; one that never verified never receives a push.
-// 404 (unknown id) deliberately means "not on this relay" so callers leave it
-// alone rather than reaping another relay's or a non-Bulwark client's record.
+// Clients use this probe during setup. A known subscription counts as
+// active if it is still in the grace period or the relay has attempted a
+// push for it. The recorded attempt gives no delivery receipt.
+// A 404 tells the client to leave the subscription alone. It could belong
+// to another relay or a different mail client.
 async function handleActivePoll(
   id: string,
   res: http.ServerResponse,
