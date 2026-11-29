@@ -56,8 +56,10 @@ Preserve licenses, directives, diagnostics and security boundaries.
 ```sh
 npm ci --ignore-scripts
 npm test
-bash scripts/test-health-release.sh
 ```
+
+See the [test guide](docs/testing.md) for individual suites and the manual
+health check.
 
 ## Issues, security and AI
 

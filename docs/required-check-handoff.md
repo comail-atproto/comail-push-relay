@@ -1,17 +1,20 @@
 # Push relay required-check handoff
 
-The duplicate `Validate push relay` workflow is removed. The existing
-`Test and deploy push relay` workflow produces both required checks:
-`Build and test push relay` runs the tests, and `ci` confirms that it succeeded.
-The result check fails if the build failed, was cancelled, was skipped, or has
-no result. It has no repository permissions and does not rerun the tests.
+[Test and publish push relay](../.github/workflows/release.yml) provides both
+branch checks. `Build and test push relay` installs the locked Node dependencies,
+checks the dependency-merge rules with
+`python3 -B -m unittest scripts.test_dependency_merge`, runs `npm test`,
+audits dependencies with `npm audit --audit-level=high`, and scans committed
+source with the pinned TruffleHog action.
 
-`Test and deploy push relay` keeps every check the deleted workflow ran:
-behavior tests, `npm audit --audit-level=high`, and the pinned TruffleHog secret
-scan. It also runs the release health/identity script and, on main, packages the
-immutable release artifact. The result check runs on pull requests and main
-pushes.
+The `ci` job succeeds only when the build job succeeds. A build failure,
+cancellation, skip or missing result keeps the check from passing. The job has
+no repository permissions and does not repeat the test suite.
 
-The `ci` and `Build and test push relay` checks remain available for branch
-protection. Keep human approval, signed commits, strict branch freshness, and
-the substantive build check required.
+The workflow packages the tested artifact on push. After a successful push
+build on `main`, the publish job creates a prerelease when the version script
+returns a new version.
+
+The workflow replaced `Validate push relay`. Keep human approval, signed
+commits, strict branch freshness, and the `Build and test push relay` check
+required.

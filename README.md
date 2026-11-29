@@ -60,7 +60,7 @@ with the same curl command as the local setup.
 
 ## What it stores
 
-Per `subscriptionId`: either an FCM token (mobile) or a Web Push
+Each `subscriptionId` stores either an FCM token (mobile) or a Web Push
 subscription (`endpoint` + `p256dh`/`auth` keys for the PWA), an optional
 one-shot verification code, an optional free-form `accountLabel` (max 120
 chars), and timestamps.

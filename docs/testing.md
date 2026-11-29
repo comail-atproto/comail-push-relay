@@ -1,7 +1,7 @@
 # Testing
 
-The suite uses the native Node test runner. Each behavior lives at one layer,
-and every test command builds first so tests run against current `src`.
+Every test command builds the relay first. Pick the smallest suite that covers
+your change.
 
 ## Layers
 
@@ -22,30 +22,32 @@ Node >= 20.
 
 ## Determinism
 
-- The component helper starts the server with `PORT=0` and waits for the bound
-  listen address the server logs, so no port is reserved and released and no
-  fixture port reservation race occurs.
-- Each case owns a fresh temporary `PUSH_DATA_DIR`; the helper deletes only
-  directories it created.
-- The helper strips inherited `VAPID_*`, `FCM_SERVICE_ACCOUNT_JSON` and
-  legacy `ACCESS_APPROVAL_DISPATCH_TOKEN`; it also clears inherited release identity
-  and data directory settings. Cases opt into synthetic configuration explicitly.
-- Health probes are bounded with `AbortSignal.timeout`.
-- VAPID configuration is read once per module instance. The absent-key case
-  therefore lives in `test/transport-unconfigured.test.mjs`, which the runner
-  isolates in its own process, rather than mutating a configured module.
+Each component test starts a relay on `PORT=0` and waits for the address in the
+startup log. The OS picks the port when the server binds. Each test also gets a
+fresh temporary `PUSH_DATA_DIR`. The helper removes only directories it creates.
+
+The helper clears inherited `VAPID_*`, `FCM_SERVICE_ACCOUNT_JSON`,
+`ACCESS_APPROVAL_DISPATCH_TOKEN`, and release identity and data directory
+settings. Tests that need synthetic configuration supply it explicitly. Health
+requests have a deadline set by `AbortSignal.timeout`.
+
+The relay reads VAPID keys once per module instance. The Node test runner runs
+`test/transport-unconfigured.test.mjs` in its own process so it can exercise
+missing keys independently of the configured transport tests.
 
 ## Failure artifacts
 
-Command exit codes are the gate. A process that fails to spawn, exits early, or
-never becomes ready fails with the child's exit code/signal and a bounded tail
-of its stdout/stderr.
+Use the command's exit status to determine whether it passed. If the relay
+fails to start, exits early, or never becomes ready, the test reports the exit
+code or signal when available and includes the end of the child process log.
 
 ## Live scope
 
-None of these selections require live push credentials, FCM, or APNs access.
+You can run every suite without push credentials or access to FCM or APNs.
 
 ## Runtime checks
 
-`bash scripts/test-health-release.sh` exercises the release health contract.
-This is separate from the test selections above and needs `bash` and `curl`.
+Run `npm run test:component` to check that a local relay starts with a fresh
+store and omits `release_identity` when no release is configured. This checks
+local readiness only. To check a relay you start yourself, follow the
+[local setup in the README](../README.md#run-locally).
