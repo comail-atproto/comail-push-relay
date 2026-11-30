@@ -1,5 +1,8 @@
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -10,6 +13,30 @@ SPEC.loader.exec_module(release_version)
 
 
 class ReleaseVersionTests(unittest.TestCase):
+    def test_cli_reads_older_fix_and_skips_docs_only_history(self):
+        with tempfile.TemporaryDirectory() as repository:
+            def git(*args):
+                subprocess.run(
+                    ['git', '-c', 'user.name=Release Test', '-c', 'user.email=release@example.test',
+                     '-c', 'commit.gpgSign=false', '-c', 'tag.gpgSign=false',
+                     '-c', 'core.hooksPath=/dev/null', *args],
+                    cwd=repository, check=True, capture_output=True,
+                )
+
+            def version():
+                return subprocess.check_output(
+                    [sys.executable, '-B', str(SCRIPT.resolve())], cwd=repository, text=True,
+                )
+
+            git('init', '-q')
+            git('commit', '--allow-empty', '-m', 'chore: start history')
+            git('tag', 'v0.1.0')
+            git('commit', '--allow-empty', '-m', 'docs: clarify setup')
+            self.assertEqual(version(), '')
+            git('commit', '--allow-empty', '-m', 'fix: handle timeout')
+            git('commit', '--allow-empty', '-m', 'docs: describe retries')
+            self.assertEqual(version(), 'v0.1.1\n')
+
     def test_no_matching_change_does_not_release(self):
         self.assertIsNone(release_version.next_version('v0.1.0', ['docs: clarify setup']))
 
