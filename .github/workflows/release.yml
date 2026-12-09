@@ -3,11 +3,13 @@ on:
   pull_request:
   push:
     branches: [main, 'source/**']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
     name: Build and test push relay
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -31,7 +33,7 @@ jobs:
         with:
           version: 3.97.8@sha256:7fa530fec5e9e36b77b42117b319c677ab3e6eb50c979362748686a5d17185fe
       - name: Package the tested push relay
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           npm prune --omit=dev --ignore-scripts --no-audit --no-fund
@@ -42,7 +44,7 @@ jobs:
           tar -C .release --exclude=dist/node_modules/.bin -czf release.tar.gz release.json dist
           sha256sum release.tar.gz > release.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         with:
           name: push-relay-release
           path: |
@@ -54,7 +56,10 @@ jobs:
   release:
     name: Publish tested push relay release
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.result == 'success'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.build.result == 'success'
+    concurrency:
+      group: push-relay-release
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -69,8 +74,15 @@ jobs:
           name: push-relay-release
       - name: Choose the next release version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          version="$(python3 scripts/release-version.py)"
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+            version="$(python3 scripts/release-version.py --maintenance-patch)"
+          else
+            version="$(python3 scripts/release-version.py)"
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Write the release checksum
         if: steps.version.outputs.version != ''

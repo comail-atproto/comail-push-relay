@@ -102,6 +102,14 @@ compiled server, production dependencies, and package file. `comail-infra`
 deploys the prerelease and marks it latest after deployment. To roll back,
 use `comail-infra` to deploy an older retained release.
 
+For a maintenance release, run **Test and publish push relay** manually on
+`main`. CI builds the current source and publishes the next patch version if
+there are commits since the last release. It refuses a patch if those changes
+require a larger version. The release still needs staging qualification before
+production deployment.
+Release publication is serialized. GitHub can replace an older queued publication
+with a newer request; rerun a superseded manual release when needed.
+
 ## License
 
 Licensed under the GNU Affero General Public License v3.0 only. See
