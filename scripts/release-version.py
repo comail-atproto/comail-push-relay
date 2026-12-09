@@ -1,4 +1,5 @@
 """Choose the next release version from Conventional Commit messages."""
+import argparse
 import re
 import subprocess
 
@@ -31,6 +32,9 @@ def next_version(current_tag, messages):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--maintenance-patch', action='store_true')
+    args = parser.parse_args()
     tags = subprocess.check_output(
         ['git', 'tag', '--merged', 'HEAD', '--list', 'v[0-9]*'], text=True
     ).splitlines()
@@ -43,6 +47,14 @@ def main():
         ['git', 'log', '-z', '--format=%s%n%b', f'{latest_tag}..HEAD'], text=True
     )
     version = next_version(latest_tag, [message for message in log.split('\0') if message.strip()])
+    if args.maintenance_patch:
+        if not log:
+            raise SystemExit('No commits since the latest release')
+        major, minor, patch = map(int, TAG.fullmatch(latest_tag).groups())
+        patch_version = f'v{major}.{minor}.{patch + 1}'
+        if version and version != patch_version:
+            raise SystemExit('Pending changes require a larger release')
+        version = patch_version
     if version:
         print(version)
 

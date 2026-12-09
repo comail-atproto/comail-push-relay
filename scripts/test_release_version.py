@@ -37,6 +37,39 @@ class ReleaseVersionTests(unittest.TestCase):
             git('commit', '--allow-empty', '-m', 'docs: describe retries')
             self.assertEqual(version(), 'v0.1.1\n')
 
+    def test_manual_patch_uses_latest_merged_tag(self):
+        with tempfile.TemporaryDirectory() as repository:
+            def git(*args):
+                subprocess.run(
+                    ['git', '-c', 'user.name=Release Test', '-c', 'user.email=release@example.test',
+                     '-c', 'commit.gpgSign=false', '-c', 'tag.gpgSign=false',
+                     '-c', 'core.hooksPath=/dev/null', *args],
+                    cwd=repository, check=True, capture_output=True,
+                )
+
+            git('init', '-q')
+            git('commit', '--allow-empty', '-m', 'chore: start history')
+            git('tag', 'v0.1.9')
+            git('tag', 'v0.1.10')
+            result = subprocess.run(
+                [sys.executable, '-B', str(SCRIPT.resolve()), '--maintenance-patch'],
+                cwd=repository, text=True, capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('No commits since the latest release', result.stderr)
+            git('commit', '--allow-empty', '-m', 'chore: update CI')
+            output = subprocess.check_output(
+                [sys.executable, '-B', str(SCRIPT.resolve()), '--maintenance-patch'], cwd=repository, text=True,
+            )
+            self.assertEqual(output, 'v0.1.11\n')
+            git('commit', '--allow-empty', '-m', 'feat: add a feature')
+            result = subprocess.run(
+                [sys.executable, '-B', str(SCRIPT.resolve()), '--maintenance-patch'],
+                cwd=repository, text=True, capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Pending changes require a larger release', result.stderr)
+
     def test_no_matching_change_does_not_release(self):
         self.assertIsNone(release_version.next_version('v0.1.0', ['docs: clarify setup']))
 
