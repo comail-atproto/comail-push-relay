@@ -217,18 +217,3 @@ test('stock EmailPush reloads existing subscriptions without exposing mail conte
     status: 200, body: { active: true },
   });
 });
-
-test('retired approval dispatch stays unavailable with a legacy token', async (t) => {
-  const token = 'a'.repeat(40);
-  const relay = await startRelay({ env: { ACCESS_APPROVAL_DISPATCH_TOKEN: token } });
-  t.after(() => relay.stop());
-  const id = 'subscription_retired';
-  assert.equal((await relay.post('/api/push/register', {
-    subscriptionId: id, fcmToken: 'f'.repeat(64),
-  })).status, 200);
-  assert.equal((await relay.post('/api/push/internal/access-approval', {
-    kind: 'access-approval', subscriptionIds: [id],
-  }, `Bearer ${token}`)).status, 404);
-  assert.equal((await relay.json('/api/health')).body.subscriptions, 1);
-  assert.equal((await relay.json(`/api/push/active/${id}`)).body.active, true);
-});

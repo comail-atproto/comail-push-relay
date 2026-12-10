@@ -118,6 +118,28 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   res.end(payload);
 }
 
+async function saveSubscription(
+  subscriptionId: string,
+  accountLabel: unknown,
+  transport:
+    | Pick<FcmSubscriptionRecord, 'kind' | 'fcmToken'>
+    | Pick<WebSubscriptionRecord, 'kind' | 'webPush'>,
+): Promise<void> {
+  const existing = await subscriptionStore.get(subscriptionId);
+  // Clear the old code so /verify returns null until Stalwart sends a new
+  // one. A client reusing a live JMAP subscription skips polling.
+  const base = {
+    verificationCode: null,
+    createdAt: existing?.createdAt ?? Date.now(),
+    lastPushAt: existing?.lastPushAt ?? null,
+    accountLabel:
+      typeof accountLabel === 'string' ? accountLabel.slice(0, 120) : undefined,
+  };
+  await subscriptionStore.put(subscriptionId, { ...transport, ...base });
+  subscriptionsRegistered.inc({ transport: transport.kind });
+  await refreshActiveGauge();
+}
+
 async function handleRegister(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -137,21 +159,7 @@ async function handleRegister(
     return sendJson(res, 400, { error: 'Invalid fcmToken' });
   }
 
-  const existing = await subscriptionStore.get(subscriptionId);
-  const record: FcmSubscriptionRecord = {
-    kind: 'fcm',
-    fcmToken,
-    // Clear the old code so /verify returns null until Stalwart sends a new
-    // one. A client reusing a live JMAP subscription skips polling.
-    verificationCode: null,
-    createdAt: existing?.createdAt ?? Date.now(),
-    lastPushAt: existing?.lastPushAt ?? null,
-    accountLabel:
-      typeof accountLabel === 'string' ? accountLabel.slice(0, 120) : undefined,
-  };
-  await subscriptionStore.put(subscriptionId, record);
-  subscriptionsRegistered.inc({ transport: 'fcm' });
-  await refreshActiveGauge();
+  await saveSubscription(subscriptionId, accountLabel, { kind: 'fcm', fcmToken });
   return sendJson(res, 200, { ok: true });
 }
 
@@ -183,20 +191,10 @@ async function handleRegisterWeb(
     return sendJson(res, 400, { error: 'Invalid subscription' });
   }
 
-  const existing = await subscriptionStore.get(subscriptionId);
-  const record: WebSubscriptionRecord = {
+  await saveSubscription(subscriptionId, accountLabel, {
     kind: 'web',
     webPush: subscription,
-    // Discard the old verification code, as in FCM registration.
-    verificationCode: null,
-    createdAt: existing?.createdAt ?? Date.now(),
-    lastPushAt: existing?.lastPushAt ?? null,
-    accountLabel:
-      typeof accountLabel === 'string' ? accountLabel.slice(0, 120) : undefined,
-  };
-  await subscriptionStore.put(subscriptionId, record);
-  subscriptionsRegistered.inc({ transport: 'web' });
-  await refreshActiveGauge();
+  });
   return sendJson(res, 200, { ok: true });
 }
 
@@ -320,27 +318,22 @@ async function dispatch(
   body: Exclude<JmapPushBody, { '@type': 'PushVerification' }>,
 ): Promise<{ ok: boolean; status: number; unregistered: boolean }> {
   const payload = toForwardPayload(body, record.accountLabel);
-  if (record.kind === 'fcm') {
-    const timer = fcmDurationSeconds.startTimer();
-    const result = await sendFcmPush(record, payload);
+  const timer = (
+    record.kind === 'fcm'
+      ? fcmDurationSeconds
+      : record.kind === 'up'
+        ? upDurationSeconds
+        : webPushDurationSeconds
+  ).startTimer();
+  try {
+    if (record.kind === 'fcm') return await sendFcmPush(record, payload);
+    if (record.kind === 'up') return await sendUnifiedPush(record, payload);
+    return await sendWebPush(record, payload);
+  } finally {
     timer();
-    return result;
   }
-  if (record.kind === 'up') {
-    const timer = upDurationSeconds.startTimer();
-    const result = await sendUnifiedPush(record, payload);
-    timer();
-    return result;
-  }
-  const timer = webPushDurationSeconds.startTimer();
-  const result = await sendWebPush(record, payload);
-  timer();
-  return result;
 }
 
-// Refresh the active-subscriptions gauge by counting per-transport. Called
-// after every register/unregister and on every /metrics scrape so the gauge
-// stays consistent with the on-disk state.
 async function refreshActiveGauge(): Promise<void> {
   const counts = await subscriptionStore.sizeByKind();
   subscriptionsActive.set({ transport: 'fcm' }, counts.fcm);
@@ -348,18 +341,30 @@ async function refreshActiveGauge(): Promise<void> {
   subscriptionsActive.set({ transport: 'up' }, counts.up);
 }
 
-function normalizeRoute(method: string, path: string): string {
-  if (path === '/' || path === '/index.html') return '/';
-  if (path === '/api/health') return '/api/health';
-  if (path === '/metrics') return '/metrics';
-  if (path === '/api/push/vapid-public-key') return '/api/push/vapid-public-key';
-  if (method === 'POST' && path === '/api/push/register') return '/api/push/register';
-  if (method === 'POST' && path === '/api/push/register/web') return '/api/push/register/web';
-  if (/^\/api\/push\/register\/[^/]+$/.test(path)) return '/api/push/register/:id';
-  if (/^\/api\/push\/verify\/[^/]+$/.test(path)) return '/api/push/verify/:id';
-  if (/^\/api\/push\/active\/[^/]+$/.test(path)) return '/api/push/active/:id';
-  if (/^\/api\/push\/jmap\/[^/]+$/.test(path)) return '/api/push/jmap/:id';
-  return 'other';
+const ID_ROUTES: ReadonlyArray<[prefix: string, route: string]> = [
+  ['/api/push/register/', '/api/push/register/:id'],
+  ['/api/push/verify/', '/api/push/verify/:id'],
+  ['/api/push/active/', '/api/push/active/:id'],
+  ['/api/push/jmap/', '/api/push/jmap/:id'],
+];
+
+function resolveRoute(method: string, path: string): { route: string; rawId?: string } {
+  if (path === '/' || path === '/index.html') return { route: '/' };
+  if (path === '/api/health' || path === '/metrics' || path === '/api/push/vapid-public-key') {
+    return { route: path };
+  }
+  if (method === 'POST' && (path === '/api/push/register' || path === '/api/push/register/web')) {
+    return { route: path };
+  }
+  for (const [prefix, route] of ID_ROUTES) {
+    if (path.startsWith(prefix)) {
+      const rawId = path.slice(prefix.length);
+      if (rawId && !rawId.includes('/')) {
+        return { route, rawId };
+      }
+    }
+  }
+  return { route: 'other' };
 }
 
 const releaseIdentity = /^[0-9a-f]{40}-[0-9a-f]{16}$/.test(process.env.COMAIL_RELEASE_IDENTITY ?? "")
@@ -370,13 +375,11 @@ const server = http.createServer(async (req, res) => {
   const started = Date.now();
   const method = req.method ?? 'GET';
   const url = new URL(req.url ?? '/', 'http://localhost');
-  const path = url.pathname;
-  const route = normalizeRoute(method, path);
+  const { route, rawId } = resolveRoute(method, url.pathname);
   const httpTimer = httpDurationSeconds.startTimer({ method, route });
 
   applyCors(req, res);
   if (method === 'OPTIONS') {
-    // Preflight: 204 with the CORS headers already set above.
     res.writeHead(204);
     res.end();
     httpTimer();
@@ -385,7 +388,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    if (method === 'GET' && path === '/metrics') {
+    if (method === 'GET' && route === '/metrics') {
       await refreshActiveGauge();
       const body = await registry.metrics();
       res.writeHead(200, {
@@ -396,12 +399,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (method === 'GET' && path === '/api/health') {
+    if (method === 'GET' && route === '/api/health') {
       const count = await subscriptionStore.size();
       return sendJson(res, 200, { ok: true, subscriptions: count, release_identity: releaseIdentity });
     }
 
-    if (method === 'GET' && (path === '/' || path === '/index.html')) {
+    if (method === 'GET' && route === '/') {
       const accept = req.headers.accept ?? '';
       if (accept.includes('application/json') && !accept.includes('text/html')) {
         return sendJson(res, 200, {
@@ -419,15 +422,15 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (method === 'POST' && path === '/api/push/register') {
+    if (method === 'POST' && route === '/api/push/register') {
       return await handleRegister(req, res);
     }
 
-    if (method === 'POST' && path === '/api/push/register/web') {
+    if (method === 'POST' && route === '/api/push/register/web') {
       return await handleRegisterWeb(req, res);
     }
 
-    if (method === 'GET' && path === '/api/push/vapid-public-key') {
+    if (method === 'GET' && route === '/api/push/vapid-public-key') {
       const key = getVapidPublicKey();
       if (!key) {
         return sendJson(res, 503, { error: 'Web Push not configured' });
@@ -435,24 +438,20 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { publicKey: key });
     }
 
-    const registerIdMatch = path.match(/^\/api\/push\/register\/([^/]+)$/);
-    if (method === 'DELETE' && registerIdMatch) {
-      return await handleUnregister(decodeURIComponent(registerIdMatch[1]), res);
+    if (method === 'DELETE' && route === '/api/push/register/:id' && rawId) {
+      return await handleUnregister(decodeURIComponent(rawId), res);
     }
 
-    const verifyMatch = path.match(/^\/api\/push\/verify\/([^/]+)$/);
-    if (method === 'GET' && verifyMatch) {
-      return await handleVerifyPoll(decodeURIComponent(verifyMatch[1]), res);
+    if (method === 'GET' && route === '/api/push/verify/:id' && rawId) {
+      return await handleVerifyPoll(decodeURIComponent(rawId), res);
     }
 
-    const activeMatch = path.match(/^\/api\/push\/active\/([^/]+)$/);
-    if (method === 'GET' && activeMatch) {
-      return await handleActivePoll(decodeURIComponent(activeMatch[1]), res);
+    if (method === 'GET' && route === '/api/push/active/:id' && rawId) {
+      return await handleActivePoll(decodeURIComponent(rawId), res);
     }
 
-    const jmapMatch = path.match(/^\/api\/push\/jmap\/([^/]+)$/);
-    if (method === 'POST' && jmapMatch) {
-      return await handleJmap(req, decodeURIComponent(jmapMatch[1]), res);
+    if (method === 'POST' && route === '/api/push/jmap/:id' && rawId) {
+      return await handleJmap(req, decodeURIComponent(rawId), res);
     }
 
     return sendJson(res, 404, { error: 'Not found' });

@@ -13,8 +13,6 @@ process.env.VAPID_PUBLIC_KEY = keys.publicKey;
 process.env.VAPID_PRIVATE_KEY = keys.privateKey;
 process.env.VAPID_SUBJECT = 'mailto:test@example.com';
 
-// recordingTransport records the payload and either resolves a status code or
-// throws a web-push style error carrying an HTTP statusCode.
 function recordingTransport(outcome) {
   const sent = [];
   return {
