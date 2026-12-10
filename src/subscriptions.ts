@@ -85,9 +85,6 @@ export class Subscriptions {
     await this.refreshActiveGauge();
   }
 
-  // Refresh the active-subscriptions gauge by counting per-transport. Called
-  // after every register/unregister and on every /metrics scrape so the gauge
-  // stays consistent with the on-disk state.
   async refreshActiveGauge(): Promise<void> {
     const counts = await this.store.sizeByKind();
     subscriptionsActive.set({ transport: 'fcm' }, counts.fcm);
@@ -116,8 +113,6 @@ export class Subscriptions {
   }
 
   async registerWeb(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    // Require VAPID before storing a Web Push subscription. Without it,
-    // the relay cannot send browser notifications.
     if (!this.delivery.vapidPublicKey()) {
       return sendJson(res, 503, { error: 'Web Push not configured' });
     }
@@ -151,8 +146,6 @@ export class Subscriptions {
     if (!isValidSubscriptionId(id)) {
       return sendJson(res, 400, { error: 'Invalid subscriptionId' });
     }
-    // Look up the record before deleting so we can attribute the unregister to
-    // the right transport in metrics.
     const existing = await this.store.get(id);
     await this.store.delete(id);
     subscriptionsUnregistered.inc({
@@ -174,11 +167,7 @@ export class Subscriptions {
     return sendJson(res, 200, { verificationCode: record.verificationCode ?? null });
   }
 
-  // Clients use this probe during setup. A known subscription counts as
-  // active if it is still in the grace period or the relay has attempted a
-  // push for it. The recorded attempt gives no delivery receipt.
-  // A 404 tells the client to leave the subscription alone. It could belong
-  // to another relay or a different mail client.
+  // Active within ACTIVE_GRACE_MS or after a push attempt; 404 tells clients not to delete foreign subscriptions.
   async activePoll(id: string, res: http.ServerResponse): Promise<void> {
     if (!isValidSubscriptionId(id)) {
       return sendJson(res, 400, { error: 'Invalid subscriptionId' });

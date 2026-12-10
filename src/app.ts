@@ -28,8 +28,7 @@ const LANDING_HTML = `<!doctype html>
 </head>
 <body>
 <h1>Bulwark Push Relay</h1>
-<p>When your mail server has something new, this pings your phone. That's the whole job.</p>
-<p>It doesn't see the mail. Not the subject, not the sender, not a byte of the body. Just a ping and a push token.</p>
+<p>Relays push wakeups from your mail server to your phone without reading subjects, senders, or message bodies.</p>
 <p>Source: <a href="${REPO_URL}">${REPO_URL}</a></p>
 </body>
 </html>
@@ -40,8 +39,6 @@ export interface AppDeps {
   releaseIdentity?: string;
 }
 
-// createRequestHandler routes HTTP requests to the subscription operations
-// and the relay's small informational endpoints.
 export function createRequestHandler(
   deps: AppDeps,
 ): (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> {
