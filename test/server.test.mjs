@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import webpush from 'web-push';
 
 import { startRelay } from './lifecycle.mjs';
 
@@ -142,6 +143,49 @@ test('subscription lifecycle persists, verifies and tears down cleanly', async (
   }
 });
 
+test('Web Push failure logs the provider status without private data', async (t) => {
+  const vapid = webpush.generateVAPIDKeys();
+  const relay = await startRelay({
+    nodeArgs: ['--import', './test/fixtures/web-push-provider.mjs'],
+    env: {
+      VAPID_PUBLIC_KEY: vapid.publicKey,
+      VAPID_PRIVATE_KEY: vapid.privateKey,
+      VAPID_SUBJECT: 'mailto:test@example.com',
+    },
+  });
+  t.after(() => relay.stop());
+
+  for (const outcome of ['rejected', 'accepted']) {
+    const subscriptionId = `private-callback-id-${outcome}`;
+    assert.deepEqual(await relay.post('/api/push/register/web', {
+      subscriptionId,
+      subscription: {
+        endpoint: `https://push.example.invalid/private-browser-endpoint/${outcome}`,
+        keys: { p256dh: 'p'.repeat(64), auth: 'private-browser-auth' },
+      },
+    }), { status: 200, body: { ok: true } });
+    assert.deepEqual(await relay.post(`/api/push/jmap/${subscriptionId}`, {
+      '@type': 'StateChange',
+      changed: { 'synthetic-account': { Mailbox: '42' } },
+    }), { status: 200, body: { ok: outcome === 'accepted' } });
+  }
+  assert.equal((await relay.post('/api/push/jmap/private-callback-id-malformed%ff', {})).status, 500);
+
+  await relay.stop();
+  const logs = relay.stdout() + relay.stderr();
+  const entries = logs.trim().split('\n').map((line) => JSON.parse(line));
+  const failures = entries
+    .filter((entry) => entry.msg === 'relay: Web Push delivery failed')
+    .map(({ ts, ...entry }) => entry);
+  assert.deepEqual(failures, [{
+    level: 'warn', msg: 'relay: Web Push delivery failed', outcome: 'http-4xx', providerStatus: 403,
+  }]);
+  for (const message of ['relay: request', 'relay: handler failed']) {
+    assert.ok(entries.some(({ msg, path }) => msg === message && path === '/api/push/jmap/:id'));
+  }
+  assert.doesNotMatch(logs, /push\.example\.invalid|private-provider-|private-browser-|private-callback-id-/);
+});
+
 test('stock EmailPush reloads existing subscriptions without exposing mail content', async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'push-relay-existing-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
@@ -157,8 +201,13 @@ test('stock EmailPush reloads existing subscriptions without exposing mail conte
     '@type': 'EmailPush', accountId: 'synthetic-account', state: '42',
     emails: [{ id: 'synthetic-message', subject: 'private-subject-canary', body: 'private-body-canary' }],
   }), { status: 200, body: { ok: false } });
-  assert.doesNotMatch(relay.stdout() + relay.stderr(), /private-subject-canary|private-body-canary/);
   await relay.stop();
+  const logs = relay.stdout() + relay.stderr();
+  assert.doesNotMatch(logs, /private-subject-canary|private-body-canary/);
+  const failure = logs.trim().split('\n').map((line) => JSON.parse(line))
+    .find((entry) => entry.msg === 'relay: Web Push delivery failed');
+  assert.equal(failure?.providerStatus, null);
+  assert.equal(failure.outcome, 'fail');
   const restarted = await startRelay({ dataDir });
   t.after(() => restarted.stop());
   assert.deepEqual(await restarted.json(`/api/push/verify/${SUBSCRIPTION_ID}`), {
