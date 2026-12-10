@@ -10,6 +10,12 @@ The `pull_request_target` workflow runs from `main` without checking out PR code
 
 ## Controls and bundled policy
 
-Leave `COMAIL_DEPENDENCY_AUTOMERGE_ENABLED` unset until GitHub enforces verified signatures, tests, and `dependency-security`, and Dependabot uses separate read-only secrets. Unset the variable and cancel active runs to pause automation.
+Before enabling `COMAIL_DEPENDENCY_AUTOMERGE_ENABLED`:
+
+- Require verified signatures, the full application test suite, and `dependency-security` in GitHub. Keep the existing secret, customer-data, Go binary, and deployment health checks in place.
+- Give Dependabot its own read-only source and cache secrets. Keep deployment credentials separate.
+- Verify that a Dependabot PR merged by the App passes the required checks and starts CI/CD on `main`.
+
+Unset the variable and cancel active runs to pause automation.
 
 Because this repository is public, it runs on GitHub-hosted runners and pins `scripts/comail-policy-0.1.0.pyz` from `atmosphere-mail` rather than calling private shared CI actions. `scripts/test_dependency_merge.py` verifies stale-approval rejection and PR-title squash payloads against the pinned bundle.
