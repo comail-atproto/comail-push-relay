@@ -7,7 +7,7 @@ your change.
 
 | Layer | Selection | Covers |
 | --- | --- | --- |
-| Unit | `npm run test:unit` | Web Push transport/error matrix against an injected recording transport. In-process, no credentials. |
+| Unit | `npm run test:unit` | Web Push transport/error matrix against an injected recording transport, and delivery routing across FCM, Web Push, and UnifiedPush. In-process, no credentials. |
 | Component | `npm run test:component` | The real relay process against a temporary store: readiness, subscription lifecycle, registration validation, and privacy-safe delivery logs. |
 | All | `npm test` | The upstream relay suite and `node --test test/*.test.mjs`. |
 
