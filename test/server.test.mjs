@@ -44,55 +44,24 @@ test('a spawn failure rejects promptly and removes the fixture store', { timeout
 });
 
 test('registration validation matrix', async (t) => {
+  const relay = await startRelay();
+  t.after(() => relay.stop());
+
   const cases = [
-    {
-      name: 'valid FCM token is accepted',
-      body: { subscriptionId: SUBSCRIPTION_ID, fcmToken: FCM_TOKEN },
-      want: { status: 200, body: { ok: true } },
-      stored: 1,
-    },
-    {
-      name: 'missing subscriptionId is rejected',
-      body: { fcmToken: FCM_TOKEN },
-      want: { status: 400, body: { error: 'Invalid subscriptionId' } },
-      stored: 0,
-    },
-    {
-      name: 'short subscriptionId is rejected',
-      body: { subscriptionId: 'short', fcmToken: FCM_TOKEN },
-      want: { status: 400, body: { error: 'Invalid subscriptionId' } },
-      stored: 0,
-    },
-    {
-      name: 'short FCM token is rejected',
-      body: { subscriptionId: SUBSCRIPTION_ID, fcmToken: 'too-short' },
-      want: { status: 400, body: { error: 'Invalid fcmToken' } },
-      stored: 0,
-    },
-    {
-      name: 'invalid JSON body is rejected',
-      raw: '{not json',
-      want: { status: 400, body: { error: 'Invalid JSON' } },
-      stored: 0,
-    },
+    { name: 'missing subscriptionId is rejected', body: { fcmToken: FCM_TOKEN }, error: 'Invalid subscriptionId', stored: 0 },
+    { name: 'short subscriptionId is rejected', body: { subscriptionId: 'short', fcmToken: FCM_TOKEN }, error: 'Invalid subscriptionId', stored: 0 },
+    { name: 'short FCM token is rejected', body: { subscriptionId: SUBSCRIPTION_ID, fcmToken: 'too-short' }, error: 'Invalid fcmToken', stored: 0 },
+    { name: 'invalid JSON body is rejected', raw: '{not json', error: 'Invalid JSON', stored: 0 },
+    { name: 'valid FCM token is accepted', body: { subscriptionId: SUBSCRIPTION_ID, fcmToken: FCM_TOKEN }, stored: 1 },
   ];
 
   for (const c of cases) {
     await t.test(c.name, async () => {
-      const relay = await startRelay();
-      try {
-        const response = c.raw
-          ? await relay.json('/api/push/register', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: c.raw,
-            })
-          : await relay.post('/api/push/register', c.body);
-        assert.deepEqual(response, c.want);
-        assert.equal((await relay.json('/api/health')).body.subscriptions, c.stored);
-      } finally {
-        await relay.stop();
-      }
+      const response = c.raw
+        ? await relay.json('/api/push/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: c.raw })
+        : await relay.post('/api/push/register', c.body);
+      assert.deepEqual(response, c.error ? { status: 400, body: { error: c.error } } : { status: 200, body: { ok: true } });
+      assert.equal((await relay.json('/api/health')).body.subscriptions, c.stored);
     });
   }
 });

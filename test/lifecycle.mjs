@@ -1,8 +1,3 @@
-// Relay process fixture. Each call owns a fresh temp store and child process,
-// waits for the server to report its bound port, then probes /api/health. A
-// child that errors, exits early, or never becomes ready fails with its exit
-// code and a bounded stdout/stderr tail.
-
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -34,8 +29,8 @@ function boundedCapture() {
   };
 }
 
-function tail(text, limit = DIAGNOSTIC_TAIL) {
-  return text.length <= limit ? text : `…${text.slice(-limit)}`;
+function tail(text) {
+  return text.length <= DIAGNOSTIC_TAIL ? text : `…${text.slice(-DIAGNOSTIC_TAIL)}`;
 }
 
 function readyPortFrom(stdout) {
@@ -102,8 +97,8 @@ function spawnRelay(options) {
     stdout: () => stdout.text(),
     stderr: () => stderr.text(),
 
-    async waitForReady(timeoutMs = READY_TIMEOUT_MS) {
-      const deadline = Date.now() + timeoutMs;
+    async waitForReady() {
+      const deadline = Date.now() + READY_TIMEOUT_MS;
       while (Date.now() < deadline) {
         const context = { child, dataDir, stdout, stderr, spawnError };
         if (spawnError) {
@@ -130,7 +125,7 @@ function spawnRelay(options) {
         }
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
-      throw readinessError(`relay did not become ready within ${timeoutMs}ms`, { child, dataDir, stdout, stderr, spawnError });
+      throw readinessError(`relay did not become ready within ${READY_TIMEOUT_MS}ms`, { child, dataDir, stdout, stderr, spawnError });
     },
 
     async stop() {
@@ -150,9 +145,8 @@ function spawnRelay(options) {
     },
   };
 
-  session.request = (route, init) => fetch(session.base + route, init);
   session.json = async (route, init) => {
-    const response = await session.request(route, init);
+    const response = await fetch(session.base + route, init);
     return { status: response.status, body: await response.json() };
   };
   session.post = (route, body) =>
@@ -171,7 +165,7 @@ export async function startRelay(options = {}) {
     ?? await mkdtemp(path.join(os.tmpdir(), 'push-relay-test-'));
   const session = spawnRelay({ ...options, dataDir, deleteDataDir: owned });
   try {
-    return await session.waitForReady(options.readyTimeoutMs);
+    return await session.waitForReady();
   } catch (error) {
     await session.stop();
     throw error;
