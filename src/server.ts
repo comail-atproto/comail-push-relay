@@ -290,6 +290,13 @@ async function handleJmap(
     else if (result.status >= 400) outcome = 'http-4xx';
     else outcome = 'fail';
     pushesForwarded.inc({ result: outcome, transport: record.kind });
+    if (record.kind === 'web' && !result.ok) {
+      const { status } = result;
+      logger.warn('relay: Web Push delivery failed', {
+        outcome,
+        providerStatus: Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
+      });
+    }
     record.lastPushAt = Date.now();
     await subscriptionStore.put(id, record);
     if (result.unregistered) {
@@ -454,7 +461,7 @@ const server = http.createServer(async (req, res) => {
     if (msg === 'Payload too large') {
       return sendJson(res, 413, { error: msg });
     }
-    logger.error('relay: handler failed', { method, path, error: msg });
+    logger.error('relay: handler failed', { method, path: route, error: msg });
     if (!res.headersSent) {
       return sendJson(res, 500, { error: 'Internal server error' });
     }
@@ -464,7 +471,7 @@ const server = http.createServer(async (req, res) => {
     httpRequestsTotal.inc({ method, route, status: String(res.statusCode) });
     logger.info('relay: request', {
       method,
-      path,
+      path: route,
       status: res.statusCode,
       ms: Date.now() - started,
     });
