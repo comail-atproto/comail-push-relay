@@ -1,17 +1,18 @@
 # comail-push-relay
 
-Push Relay accepts JMAP push events over HTTP and forwards them to mail clients.
-The pinned [Bulwark Relay](https://github.com/bulwarkmail/relay) dependency
-handles storage, validation, push delivery, metrics, and logging. This adapter
-supplies the HTTP routes and reports release health.
+Push Relay accepts JMAP push events over HTTP and forwards wake-up notifications
+to mobile apps and browsers. The pinned
+[Bulwark Relay](https://github.com/bulwarkmail/relay) dependency provides
+subscription storage, validation, push delivery, metrics, and logging; this
+adapter exposes the HTTP routes and reports release identity on `/api/health`.
 
-Pushes carry state references or message IDs. Clients fetch the messages
-through their own JMAP sessions.
+Pushes carry only opaque state references or message IDs. Clients fetch mail
+directly through their own JMAP sessions, and the relay stores no user identity,
+server URL, or mail content.
 
 ## Run locally
 
-Use Node.js 20 or later. CI uses Node.js 22.23.4. Install the locked dependencies,
-build the upstream package and adapter, then start the server on localhost.
+Requires Node.js 20 or later (CI uses Node.js 22.23.4):
 
 ```sh
 npm ci --ignore-scripts
@@ -19,105 +20,85 @@ npm run build
 HOST=127.0.0.1 npm start
 ```
 
-From a second terminal, check that the server and subscription store respond.
+Check health in another terminal:
 
 ```sh
 curl -fsS http://127.0.0.1:3003/api/health
 ```
 
-You can run this check with no push credentials. For FCM delivery, set
-`FCM_SERVICE_ACCOUNT_JSON` or put the Firebase service account file at
-`$PUSH_DATA_DIR/fcm-service-account.json`. The default path is
-`./data/fcm-service-account.json`.
+No push credentials are required to start or test the server. For live FCM
+delivery, set `FCM_SERVICE_ACCOUNT_JSON` or place the service account file at
+`$PUSH_DATA_DIR/fcm-service-account.json` (default
+`./data/fcm-service-account.json`).
 
 ## Run in Docker
 
-Compose mounts `./data` into the container and takes an existing Docker
-network named `bulwark`. Create it with `docker network create bulwark` if
-your Bulwark setup has yet to create it.
+`docker-compose.yml` mounts `./data` and attaches to an external `bulwark`
+Docker network (`docker network create bulwark` if it does not exist yet):
 
 ```sh
 mkdir -p data
 docker compose up -d
 ```
 
-For FCM delivery, copy the service account file to
-`data/fcm-service-account.json` before starting the container. Check health
-with the same curl command as the local setup.
+## Test
 
-## Endpoints
+```sh
+npm test
+```
 
-| Method | Path | Purpose |
+`npm test` compiles the upstream package and adapter, runs upstream's tests, and
+runs the local unit and component suites without credentials. See
+[docs/testing.md](docs/testing.md) for targeted commands (`npm run test:unit`,
+`npm run test:component`).
+
+## HTTP contract
+
+| Method | Path | Behavior |
 | --- | --- | --- |
-| `POST` | `/api/push/register` | Mobile app stores its FCM token against an opaque `subscriptionId` |
-| `POST` | `/api/push/register/web` | PWA stores a Web Push subscription (`endpoint` + `keys`) against an opaque `subscriptionId` |
-| `DELETE` | `/api/push/register/:id` | Delete a subscription when a client logs out or is uninstalled |
-| `GET` | `/api/push/verify/:id` | Poll for the JMAP `PushVerification` code |
-| `GET` | `/api/push/active/:id` | `{ active }` indicates whether the subscription has forwarded a push or was registered in the last 10 minutes. An unknown ID returns `404` |
-| `POST` | `/api/push/jmap/:id` | JMAP server posts `PushVerification`, `StateChange`, or `EmailPush` here. The relay uses the transport in the stored subscription |
-| `GET` | `/api/push/vapid-public-key` | Returns the relay's VAPID public key so browsers can subscribe |
-| `GET` | `/api/health` | Check that the server can read the subscription store |
+| `POST` | `/api/push/register` | Store an FCM token against an opaque `subscriptionId` |
+| `POST` | `/api/push/register/web` | Store a Web Push subscription (`endpoint` + `keys`) against `subscriptionId` (`503` when VAPID is unconfigured) |
+| `DELETE` | `/api/push/register/:id` | Delete a stored subscription |
+| `GET` | `/api/push/verify/:id` | Poll for the latest JMAP `PushVerification` code (`404` if unknown) |
+| `GET` | `/api/push/active/:id` | Report `{ active }` (`true` within 10 minutes of registration or after any push attempt; `404` if unknown) |
+| `POST` | `/api/push/jmap/:id` | Accept `PushVerification`, `StateChange`, or `EmailPush` from a JMAP server and forward via the stored transport |
+| `GET` | `/api/push/vapid-public-key` | Return `{ publicKey }` for browser Web Push registration |
+| `GET` | `/api/health` | Return `{ ok, subscriptions, release_identity }` |
+| `GET` | `/metrics` | Export Prometheus request, subscription, and delivery metrics |
 
-## What it stores
-
-Each `subscriptionId` stores either an FCM token (mobile) or a Web Push
-subscription (`endpoint` + `p256dh`/`auth` keys for the PWA), an optional
-one-shot verification code, an optional free-form `accountLabel` (max 120
-chars), and timestamps.
-
-The store holds no user identity, no server URL, and no mail content.
-Subscriptions without traffic for more than 90 days are evicted
-automatically.
+Each `subscriptionId` stores the transport target, an optional verification
+code, an optional `accountLabel` (up to 120 characters), and timestamps.
+Subscriptions idle for more than 90 days are evicted automatically. Request
+logs and error logs record normalized route patterns rather than raw
+subscription IDs or push endpoints.
 
 ## Environment
 
-| Var | Default | Notes |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `PORT` | `3003` | HTTP listen port |
+| `PORT` | `3003` | HTTP listen port (`0` binds an ephemeral port) |
 | `HOST` | `0.0.0.0` | HTTP listen address |
-| `PUSH_DATA_DIR` | `./data` | Where `subscriptions.json` and the FCM key live |
-| `FCM_SERVICE_ACCOUNT_JSON` | unset | Inline JSON or an absolute path. Defaults to `$PUSH_DATA_DIR/fcm-service-account.json` |
-| `VAPID_PUBLIC_KEY` | unset | Base64url-encoded P-256 public key for Web Push. Generate with `npx web-push generate-vapid-keys` |
-| `VAPID_PRIVATE_KEY` | unset | Matching private key. Web Push is disabled if either VAPID var is missing |
-| `VAPID_SUBJECT` | `mailto:postmaster@localhost` | `mailto:` or `https:` address where push services can reach the operator (RFC 8292) |
-
-## Tests
-
-`npm test` builds and runs upstream's test suite along with the adapter's
-native Node tests. No credentials are required. See
-[docs/testing.md](docs/testing.md) for test commands and what they cover.
+| `PUSH_DATA_DIR` | `./data` | Directory for `subscriptions.json` and default FCM credentials |
+| `FCM_SERVICE_ACCOUNT_JSON` | unset | Inline JSON or path to Firebase service account JSON |
+| `VAPID_PUBLIC_KEY` | unset | Base64url P-256 public key (`npx web-push generate-vapid-keys`) |
+| `VAPID_PRIVATE_KEY` | unset | Matching VAPID private key; Web Push stays disabled if either key is unset |
+| `VAPID_SUBJECT` | `mailto:postmaster@localhost` | `mailto:` or `https:` operator contact URL (RFC 8292) |
+| `COMAIL_RELEASE_IDENTITY` | unset | Optional `<40-hex>-<16-hex>` release identifier reported by `/api/health` |
 
 ## Releases
 
-`npm run build` compiles the upstream TypeScript package and its
-declarations before building the adapter. Update the immutable archive URL
-in `package.json` and the lockfile together, then run the test suite.
-Upstream source and license files remain in the installed dependency without
-modification.
+To bump the upstream dependency, update the immutable archive commit URL in
+`package.json` and `package-lock.json` together and run `npm test`.
 
-CI builds and tests the relay on `main`. When the commits call for a version
-bump, CI publishes a versioned prerelease with `release.tar.gz` and
-`release.sha256`. The archive contains `release.json` and `dist/` with the
-compiled server, production dependencies, and package file. `comail-infra`
-deploys the prerelease and marks it latest after deployment. To roll back,
-use `comail-infra` to deploy an older retained release.
+On `main`, CI publishes a versioned prerelease (`release.tar.gz` and
+`release.sha256`) whenever Conventional Commits require a version bump. You can
+also trigger **Test and publish push relay** manually on `main` to cut a
+maintenance patch release when pending commits do not require a minor or major
+bump. `comail-infra` deploys releases and rolls back by deploying an older
+retained release.
 
-For a maintenance release, run **Test and publish push relay** manually on
-`main`. CI builds the current source and publishes the next patch version if
-there are commits since the last release. It refuses a patch if those changes
-require a larger version. The release still needs staging qualification before
-production deployment.
-Release publication is serialized. GitHub can replace an older queued publication
-with a newer request; rerun a superseded manual release when needed.
+## License and contributing
 
-## License
-
-Licensed under the GNU Affero General Public License v3.0 only. See
-[LICENSE](LICENSE).
-
-## Contributing and security
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for local checks, signed commits,
-review, native GitHub stacks, and PR attachments.
-[AI_POLICY.md](AI_POLICY.md) adopts AI Allowed; disclosure of AI use is
-optional. Report vulnerabilities through [SECURITY.md](SECURITY.md).
+Licensed under GNU AGPL v3.0 only ([LICENSE](LICENSE)). See
+[CONTRIBUTING.md](CONTRIBUTING.md), [AI_POLICY.md](AI_POLICY.md), and
+[SECURITY.md](SECURITY.md).

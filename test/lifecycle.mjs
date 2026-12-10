@@ -20,7 +20,6 @@ const SANITIZED_ENV = [
   'VAPID_PRIVATE_KEY',
   'VAPID_SUBJECT',
   'FCM_SERVICE_ACCOUNT_JSON',
-  'ACCESS_APPROVAL_DISPATCH_TOKEN',
   'COMAIL_RELEASE_IDENTITY',
   'PUSH_DATA_DIR',
 ];
@@ -156,21 +155,16 @@ function spawnRelay(options) {
     const response = await session.request(route, init);
     return { status: response.status, body: await response.json() };
   };
-  session.post = (route, body, authorization) =>
+  session.post = (route, body) =>
     session.json(route, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(authorization ? { authorization } : {}),
-      },
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
 
   return session;
 }
 
-// startRelay creates a fresh temp store, spawns the relay and waits for
-// readiness. On failure it tears everything down before re-throwing.
 export async function startRelay(options = {}) {
   const owned = options.dataDir === undefined;
   const dataDir = options.dataDir

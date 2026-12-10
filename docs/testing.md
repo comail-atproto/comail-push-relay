@@ -8,7 +8,7 @@ your change.
 | Layer | Selection | Covers |
 | --- | --- | --- |
 | Unit | `npm run test:unit` | Web Push transport/error matrix against an injected recording transport. In-process, no credentials. |
-| Component | `npm run test:component` | The real relay process against a temporary store: readiness, subscription lifecycle, registration validation, retired approval routes. |
+| Component | `npm run test:component` | The real relay process against a temporary store: readiness, subscription lifecycle, registration validation, and privacy-safe delivery logs. |
 | All | `npm test` | The upstream relay suite and `node --test test/*.test.mjs`. |
 
 ## Prerequisites
@@ -27,9 +27,9 @@ startup log. The OS picks the port when the server binds. Each test also gets a
 fresh temporary `PUSH_DATA_DIR`. The helper removes only directories it creates.
 
 The helper clears inherited `VAPID_*`, `FCM_SERVICE_ACCOUNT_JSON`,
-`ACCESS_APPROVAL_DISPATCH_TOKEN`, and release identity and data directory
-settings. Tests that need synthetic configuration supply it explicitly. Health
-requests have a deadline set by `AbortSignal.timeout`.
+`COMAIL_RELEASE_IDENTITY`, and `PUSH_DATA_DIR` settings. Tests that need
+synthetic configuration supply it explicitly. Health requests have a deadline
+set by `AbortSignal.timeout`.
 
 The relay reads VAPID keys once per module instance. The Node test runner runs
 `test/transport-unconfigured.test.mjs` in its own process so it can exercise
