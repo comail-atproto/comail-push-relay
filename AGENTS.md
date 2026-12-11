@@ -1,4 +1,3 @@
 # Agent instructions
 
-Follow `CONTRIBUTING.md`, `AI_POLICY.md`, and the repository issue and PR
-templates for contribution, comment, and review requirements.
+Follow `CONTRIBUTING.md`, `AI_POLICY.md`, and the issue and PR templates.
