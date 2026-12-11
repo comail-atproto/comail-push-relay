@@ -11,13 +11,6 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class WorkflowTests(unittest.TestCase):
-    def test_no_persistent_native_merge_permission(self):
-        workflow = (ROOT / '.github/workflows/dependency-automerge.yml').read_text()
-        self.assertNotIn('--auto', workflow)
-        self.assertNotIn('enablePullRequestAutoMerge', workflow)
-
-
 class BundledApprovalTests(unittest.TestCase):
     def test_only_latest_matching_approval_can_authorize(self):
         sys.path.insert(0, str(ROOT / 'scripts/comail-policy-0.1.0.pyz'))

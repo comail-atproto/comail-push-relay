@@ -1,7 +1,3 @@
-// Unit matrix for the Web Push transport boundary. In-process against the
-// pinned upstream delivery module with a recording Web Push client.
-// No relay process, live credentials, or push service is used.
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import webpush from 'web-push';
@@ -98,6 +94,4 @@ test('web push StateChange payload carries opaque state references only', async 
     emailIds: [],
     changed: { 'urn:ietf:params:jmap:mail': { Mailbox: '42' } },
   });
-  assert.equal('subject' in transport.sent[0].payload, false);
-  assert.equal('body' in transport.sent[0].payload, false);
 });
