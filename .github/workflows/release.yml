@@ -31,7 +31,7 @@ jobs:
           npm test
           npm audit --audit-level=high
       - name: Scan committed source for secrets
-        uses: trufflesecurity/trufflehog@4b8eb0e1e1052263d28bbfde7b4d3cb64a354aab
+        uses: trufflesecurity/trufflehog@9a53ef55949e119aa8a644c91fb22374fb26cffc
         with:
           version: 3.97.8@sha256:7fa530fec5e9e36b77b42117b319c677ab3e6eb50c979362748686a5d17185fe
       - name: Package the tested push relay
