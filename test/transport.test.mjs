@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import webpush from 'web-push';
 
-// VAPID config is read once per module instance, so this file configures it
-// here and the absent-key case lives in its own module instance.
+// Configure VAPID before importing the transport.
 const keys = webpush.generateVAPIDKeys();
 process.env.VAPID_PUBLIC_KEY = keys.publicKey;
 process.env.VAPID_PRIVATE_KEY = keys.privateKey;
@@ -36,7 +35,7 @@ function webRecord(overrides = {}) {
   };
 }
 
-test('web push transport result matrix', async (t) => {
+test('web push transport failures', async (t) => {
   const { sendWebPush } = await import('bulwark-relay/dist/webpush.js');
   const { toForwardPayload } = await import('bulwark-relay/dist/payload.js');
   const change = {
@@ -46,7 +45,6 @@ test('web push transport result matrix', async (t) => {
 
   const gone = (status) => Object.assign(new Error(`push service ${status}`), { statusCode: status });
   const cases = [
-    { name: 'delivered', outcome: 201, want: { ok: true, status: 201, unregistered: false } },
     { name: 'expired 404', outcome: gone(404), want: { ok: false, status: 404, unregistered: true } },
     { name: 'gone 410', outcome: gone(410), want: { ok: false, status: 410, unregistered: true } },
     { name: 'transient 500', outcome: gone(500), want: { ok: false, status: 500, unregistered: false } },
@@ -87,6 +85,7 @@ test('web push StateChange payload carries opaque state references only', async 
   }, 'account'));
 
   assert.deepEqual(result, { ok: true, status: 201, unregistered: false });
+  assert.equal(transport.sent.length, 1);
   assert.deepEqual(transport.sent[0].payload, {
     kind: 'jmap-state-change',
     accountLabel: 'account',
