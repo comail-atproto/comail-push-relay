@@ -1,6 +1,4 @@
-// The relay reads VAPID config once per module instance, so the absent-key case
-// needs its own process with no keys set. The Node test runner isolates files,
-// giving this module a fresh configuration state.
+// The transport reads VAPID keys on import. Node runs this file in a separate process.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';

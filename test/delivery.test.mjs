@@ -1,7 +1,3 @@
-// Unit matrix for the delivery boundary. Each stored subscription kind must
-// reach its own transport exactly once with the forwarded payload. No relay
-// process, credentials, or push service is used.
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -13,6 +9,8 @@ const BASE = {
 };
 const BODY = {
   '@type': 'StateChange',
+  subject: 'private subject',
+  body: 'private body',
   changed: { 'urn:ietf:params:jmap:mail': { Mailbox: '42' } },
 };
 
@@ -64,7 +62,12 @@ test('delivery routes every subscription kind to its transport', async () => {
     );
     assert.equal(sent.length, 1, `${c.name}: transport should be invoked exactly once`);
     assert.equal(sent[0].kind, c.name);
-    assert.equal(sent[0].payload.accountLabel, BASE.accountLabel);
-    assert.equal('subject' in sent[0].payload, false);
+    assert.deepEqual(sent[0].payload, {
+      kind: 'jmap-state-change',
+      accountLabel: BASE.accountLabel,
+      accountId: 'urn:ietf:params:jmap:mail',
+      emailIds: [],
+      changed: BODY.changed,
+    }, c.name);
   }
 });
